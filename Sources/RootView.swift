@@ -112,13 +112,20 @@ private struct MelodyProfileScreen: View {
                     ProgressView("Loading profile")
                         .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let error = store.errorMessage, store.profile == nil {
-                    ContentUnavailableView {
-                        Label("Couldn't load your profile", systemImage: "person.crop.circle.badge.exclamationmark")
-                    } description: {
+                    VStack(spacing: 12) {
+                        Image(systemName: "person.crop.circle.badge.exclamationmark")
+                            .font(.system(size: 34, weight: .light))
+                            .foregroundStyle(.secondary)
+                        Text("Couldn't load your profile")
+                            .font(.system(size: 18, weight: .semibold))
                         Text(error)
-                    } actions: {
+                            .font(.footnote)
+                            .foregroundStyle(.secondary)
+                            .multilineTextAlignment(.center)
                         Button("Try again") { loadProfile() }
                     }
+                    .padding(28)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
                 } else if let profile = store.profile {
                     profileContent(profile)
                 }
