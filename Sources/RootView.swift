@@ -467,6 +467,9 @@ private struct MelodyProfileEditor: View {
         .onChange(of: bannerSelection) { newItem in
             upload(newItem, kind: .banner)
         }
+        .onChange(of: username) { newValue in
+            username = String(newValue.filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24))
+        }
     }
 
     private func upload(_ item: PhotosPickerItem?, kind: MelodyProfileImageKind) {
