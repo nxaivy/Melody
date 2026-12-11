@@ -122,7 +122,7 @@ private struct MelodyProfileScreen: View {
                             .font(.footnote)
                             .foregroundStyle(.secondary)
                             .multilineTextAlignment(.center)
-                        Button("Try again") { loadProfile() }
+                        Button("Try again") { Task { await loadProfile() } }
                     }
                     .padding(28)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -158,13 +158,13 @@ private struct MelodyProfileScreen: View {
                     }
                 }
             }
-            .task { loadProfile() }
+            .task { await loadProfile() }
         }
     }
 
-    private func loadProfile() {
+    private func loadProfile() async {
         guard let userID else { return }
-        Task { await store.load(userID: userID, email: auth.currentEmail) }
+        await store.load(userID: userID, email: auth.currentEmail)
     }
 
     @ViewBuilder
@@ -300,7 +300,7 @@ private struct MelodyProfileScreen: View {
                 .padding(.horizontal, 20)
             }
         }
-        .refreshable { loadProfile() }
+        .refreshable { await loadProfile() }
     }
 
     private func profileAvatar(_ profile: MelodyProfile) -> some View {
