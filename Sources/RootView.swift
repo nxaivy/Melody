@@ -99,7 +99,6 @@ private struct MelodyProfileScreen: View {
     @EnvironmentObject private var auth: AppModel
     @StateObject private var store = MelodyProfileStore()
     @State private var showingEditor = false
-    @State private var showingSignOut = false
 
     private var userID: UUID? { auth.session?.user.id }
 
@@ -132,14 +131,9 @@ private struct MelodyProfileScreen: View {
                     profileContent(profile)
                 }
             }
-            .background(Color(uiColor: .systemBackground))
+            .navigationTitle(displayHandle)
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
-                ToolbarItem(placement: .principal) {
-                    Text(displayHandle)
-                        .font(.system(size: 17, weight: .semibold))
-                        .lineLimit(1)
-                }
                 ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button("Sign out", role: .destructive) {
@@ -147,9 +141,6 @@ private struct MelodyProfileScreen: View {
                         }
                     } label: {
                         Image(systemName: "ellipsis")
-                            .font(.system(size: 19, weight: .semibold))
-                            .frame(width: 34, height: 34)
-                            .contentShape(Rectangle())
                     }
                 }
             }
