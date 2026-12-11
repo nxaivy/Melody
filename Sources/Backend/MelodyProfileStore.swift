@@ -1,4 +1,5 @@
 import Foundation
+import Combine
 import Supabase
 
 struct MelodyProfile: Codable, Identifiable {
@@ -159,6 +160,10 @@ final class MelodyProfileStore: ObservableObject {
         } catch {
             errorMessage = error.localizedDescription
         }
+    }
+
+    func profileDidUpdate(_ updated: MelodyProfile) {
+        profile = updated
     }
 
     func updateProfile(userID: UUID, username: String, displayName: String, bio: String) async throws -> MelodyProfile {
