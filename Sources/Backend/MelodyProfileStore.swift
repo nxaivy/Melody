@@ -219,7 +219,7 @@ final class MelodyProfileStore: ObservableObject {
 
     func uploadProfileImage(data: Data, userID: UUID, kind: MelodyProfileImageKind) async throws -> MelodyProfile {
         let folder = kind == .avatar ? "avatar" : "banner"
-        let path = "\(userID.uuidString)/profile/\(folder)-\(UUID().uuidString).jpg"
+        let path = "\(userID.uuidString.lowercased())/profile/\(folder)-\(UUID().uuidString).jpg"
 
         try await client.storage.from("melody-media").upload(
             path: path,
