@@ -375,6 +375,9 @@ private struct MelodyProfileEditor: View {
     @StateObject private var mediaStore = MelodyProfileStore()
     @State private var avatarSelection: PhotosPickerItem?
     @State private var bannerSelection: PhotosPickerItem?
+    @State private var pendingImage: UIImage?
+    @State private var selectedKind: MelodyProfileImageKind?
+    @State private var showingCropEditor = false
     @State private var isSaving = false
     @State private var isUploading = false
     @State private var errorMessage: String?
@@ -453,31 +456,43 @@ private struct MelodyProfileEditor: View {
         .navigationTitle("Edit profile")
         .navigationBarTitleDisplayMode(.inline)
         .onChange(of: avatarSelection) { newItem in
-            upload(newItem, kind: .avatar)
+            prepareCrop(newItem, kind: .avatar)
         }
         .onChange(of: bannerSelection) { newItem in
-            upload(newItem, kind: .banner)
+            prepareCrop(newItem, kind: .banner)
+        }
+        .sheet(isPresented: $showingCropEditor) {
+            if let pendingImage, let selectedKind {
+                ProfileImageCropSheet(
+                    image: pendingImage,
+                    kind: selectedKind,
+                    userID: userID,
+                    store: mediaStore
+                ) { updated in
+                    onSave(updated)
+                }
+            }
         }
         .onChange(of: username) { newValue in
             username = String(newValue.filter { $0.isLetter || $0.isNumber || $0 == "_" }.prefix(24))
         }
     }
 
-    private func upload(_ item: PhotosPickerItem?, kind: MelodyProfileImageKind) {
+    private func prepareCrop(_ item: PhotosPickerItem?, kind: MelodyProfileImageKind) {
         guard let item else { return }
         isUploading = true
         errorMessage = nil
         Task {
             do {
                 guard let rawData = try await item.loadTransferable(type: Data.self),
-                      let image = UIImage(data: rawData),
-                      let jpeg = image.jpegData(compressionQuality: 0.82) else {
+                      let source = UIImage(data: rawData) else {
                     throw NSError(domain: "MelodyProfile", code: 3, userInfo: [
                         NSLocalizedDescriptionKey: "That image couldn't be processed."
                     ])
                 }
-                let saved = try await mediaStore.uploadProfileImage(data: jpeg, userID: userID, kind: kind)
-                onSave(saved)
+                pendingImage = source.melodyUpright()
+                selectedKind = kind
+                showingCropEditor = true
             } catch {
                 errorMessage = error.localizedDescription
             }
@@ -502,6 +517,201 @@ private struct MelodyProfileEditor: View {
                 errorMessage = error.localizedDescription
             }
             isSaving = false
+        }
+    }
+}
+
+private struct ProfileImageCropSheet: View {
+    @Environment(\.dismiss) private var dismiss
+    let image: UIImage
+    let kind: MelodyProfileImageKind
+    let userID: UUID
+    @ObservedObject var store: MelodyProfileStore
+    let onSave: (MelodyProfile) -> Void
+
+    @State private var zoom: CGFloat = 1
+    @State private var offset: CGSize = .zero
+    @State private var dragOrigin: CGSize = .zero
+    @State private var cropAreaSize: CGSize = .zero
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    private var aspect: CGFloat { kind == .avatar ? 1 : 3 }
+
+    var body: some View {
+        NavigationStack {
+            VStack(spacing: 20) {
+                Text(kind == .avatar ? "Position your profile picture" : "Position your banner")
+                    .font(.system(size: 17, weight: .semibold))
+
+                GeometryReader { geometry in
+                    let baseScale = max(
+                        geometry.size.width / image.size.width,
+                        geometry.size.height / image.size.height
+                    )
+                    ZStack {
+                        Color.black
+                        Image(uiImage: image)
+                            .resizable()
+                            .frame(
+                                width: image.size.width * baseScale * zoom,
+                                height: image.size.height * baseScale * zoom
+                            )
+                            .offset(offset)
+
+                        if kind == .avatar {
+                            Circle().stroke(.white.opacity(0.95), lineWidth: 2).padding(1)
+                        } else {
+                            RoundedRectangle(cornerRadius: 2)
+                                .stroke(.white.opacity(0.95), style: StrokeStyle(lineWidth: 1, dash: [6, 4]))
+                                .padding(8)
+                        }
+                    }
+                    .frame(width: geometry.size.width, height: geometry.size.height)
+                    .clipShape(RoundedRectangle(
+                        cornerRadius: kind == .avatar ? geometry.size.width / 2 : 12
+                    ))
+                    .contentShape(Rectangle())
+                    .gesture(
+                        DragGesture()
+                            .onChanged { value in
+                                offset = CGSize(
+                                    width: dragOrigin.width + value.translation.width,
+                                    height: dragOrigin.height + value.translation.height
+                                )
+                            }
+                            .onEnded { _ in
+                                let drawWidth = image.size.width * baseScale * zoom
+                                let drawHeight = image.size.height * baseScale * zoom
+                                let maxX = max((drawWidth - geometry.size.width) / 2, 0)
+                                let maxY = max((drawHeight - geometry.size.height) / 2, 0)
+                                offset.width = min(max(offset.width, -maxX), maxX)
+                                offset.height = min(max(offset.height, -maxY), maxY)
+                                dragOrigin = offset
+                            }
+                    )
+                    .onAppear { cropAreaSize = geometry.size }
+                }
+                .aspectRatio(aspect, contentMode: .fit)
+
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack {
+                        Text("Zoom")
+                        Spacer()
+                        Text("\(zoom, specifier: "%.1f")×").foregroundStyle(.secondary)
+                    }
+                    Slider(value: $zoom, in: 1...4, step: 0.05)
+                }
+
+                Text(kind == .avatar
+                     ? "Drag to position the image inside the circular crop."
+                     : "Drag to position the banner. The crop keeps Carbyne's 3:1 banner proportions.")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+
+                if let errorMessage {
+                    Text(errorMessage)
+                        .font(.footnote)
+                        .foregroundStyle(.red)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                }
+
+                Spacer(minLength: 0)
+
+                Button {
+                    Task { await saveCrop() }
+                } label: {
+                    if isSaving {
+                        ProgressView().frame(maxWidth: .infinity)
+                    } else {
+                        Text("Save image").frame(maxWidth: .infinity)
+                    }
+                }
+                .buttonStyle(.borderedProminent)
+                .disabled(isSaving)
+            }
+            .padding(20)
+            .navigationTitle("Adjust image")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("Cancel") { dismiss() }
+                }
+            }
+        }
+        .presentationDetents([.large])
+    }
+
+    @MainActor
+    private func saveCrop() async {
+        isSaving = true
+        errorMessage = nil
+        defer { isSaving = false }
+        do {
+            let data = try renderCrop()
+            let updated = try await store.uploadProfileImage(data: data, userID: userID, kind: kind)
+            onSave(updated)
+            dismiss()
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    private func renderCrop() throws -> Data {
+        let normalized = image.melodyUpright()
+        guard normalized.cgImage != nil, normalized.size.width > 0, normalized.size.height > 0 else {
+            throw NSError(domain: "MelodyImage", code: 422, userInfo: [
+                NSLocalizedDescriptionKey: "The selected photo couldn't be decoded. Choose another image."
+            ])
+        }
+        let target = kind == .avatar
+            ? CGSize(width: 1080, height: 1080)
+            : CGSize(width: 1500, height: 500)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = true
+        let renderer = UIGraphicsImageRenderer(size: target, format: format)
+        let viewport = cropAreaSize == .zero
+            ? CGSize(width: 320, height: 320 / aspect)
+            : cropAreaSize
+        let outputScale = target.width / viewport.width
+        let baseScale = max(
+            viewport.width / normalized.size.width,
+            viewport.height / normalized.size.height
+        )
+        let drawWidth = normalized.size.width * baseScale * zoom
+        let drawHeight = normalized.size.height * baseScale * zoom
+        let rect = CGRect(
+            x: ((viewport.width - drawWidth) / 2 + offset.width) * outputScale,
+            y: ((viewport.height - drawHeight) / 2 + offset.height) * outputScale,
+            width: drawWidth * outputScale,
+            height: drawHeight * outputScale
+        )
+        let rendered = renderer.image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: target))
+            context.cgContext.interpolationQuality = .high
+            normalized.draw(in: rect)
+        }
+        guard let jpeg = rendered.jpegData(compressionQuality: 0.88),
+              jpeg.count <= 5 * 1024 * 1024 else {
+            throw NSError(domain: "MelodyImage", code: 413, userInfo: [
+                NSLocalizedDescriptionKey: "The cropped image is too large. Try a smaller crop."
+            ])
+        }
+        return jpeg
+    }
+}
+
+private extension UIImage {
+    func melodyUpright() -> UIImage {
+        guard imageOrientation != .up else { return self }
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        format.opaque = false
+        return UIGraphicsImageRenderer(size: size, format: format).image { _ in
+            draw(in: CGRect(origin: .zero, size: size))
         }
     }
 }
