@@ -14,7 +14,8 @@ Native SwiftUI social app for iOS.
 - Per-user Melody profile records, separate from Carbyne's existing `profiles` table
 - Editable display name, username, and bio
 - Profile photo and cover uploads to the private `melody-media` bucket
-- Signed URLs for private profile and post media
+- Batched signed URLs for private profile and post media
+- Profile reads run concurrently instead of waiting on sequential Supabase round trips
 - Live follower/following/post counts from Melody tables
 - Profile post grid backed by `melody_posts`
 - Profile editing uses a pushed screen, not an alert or sheet
