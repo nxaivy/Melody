@@ -1,34 +1,28 @@
 # Melody
 
-Native SwiftUI iOS app, rebuilt from a minimal foundation.
+Native SwiftUI social app for iOS.
 
 ## Stack
-
-- SwiftUI
+- SwiftUI, iOS 16 minimum
 - Supabase Swift SDK 2.55.8
 - Existing Carbyne Supabase project for authentication
-- XcodeGen
-- GitHub Actions on Intel macOS runners
+- Melody-isolated social tables and private media bucket
+- XcodeGen and GitHub Actions on Intel macOS
 
-## Current foundation
+## Implemented
+- Email/password authentication and session restoration
+- Per-user Melody profile records, separate from Carbyne's existing `profiles` table
+- Editable display name, username, and bio
+- Profile photo and cover uploads to the private `melody-media` bucket
+- Signed URLs for private profile and post media
+- Live follower/following/post counts from Melody tables
+- Profile post grid backed by `melody_posts`
+- Profile editing uses a pushed screen, not an alert or sheet
 
-- Email/password sign-up and sign-in
-- Supabase session restoration
-- Sign-out
-- Minimal native dark-mode root screen
-
-The previous demo feed, placeholder tabs, and placeholder screens have been removed. Social features will be added as real functionality rather than static demo UI.
-
-## Backend safety
-
-Melody uses the existing Carbyne Supabase project and its publishable client key. This repository currently uses Supabase Auth only. No Carbyne database schema or existing data has been modified. Future Melody-specific tables must be isolated and protected with reviewed row-level security policies.
+## Backend isolation
+Melody uses the existing Carbyne Supabase project and publishable client key. Its social schema is isolated under `melody_*` table names and the `melody-media` storage bucket. Existing Carbyne tables and data are not modified. All Melody tables have RLS enabled; profile writes and media uploads are scoped to the signed-in user's own ID.
 
 Never put a Supabase secret or service-role key in the iOS app.
 
 ## Build
-
-1. Install Xcode and XcodeGen.
-2. Run `xcodegen generate`.
-3. Open `Melody.xcodeproj` and build the `Melody` scheme.
-
-GitHub Actions builds an unsigned IPA on pushes to `main`. The artifact requires signing before normal installation on an iPhone.
+The GitHub Actions workflow caches Xcode DerivedData and Swift package build products between runs, uses Intel macOS with Xcode 26.6, and packages the archived app as an unsigned IPA. Signing is required before normal installation.

@@ -5,6 +5,10 @@ on:
     branches: [main]
   workflow_dispatch:
 
+concurrency:
+  group: melody-ios-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     runs-on: macos-26-intel
@@ -15,14 +19,29 @@ jobs:
       - name: Select Xcode
         run: sudo xcode-select -s /Applications/Xcode_26.6.app/Contents/Developer
 
+      - name: Restore Xcode build cache
+        uses: actions/cache@v4
+        with:
+          path: build/DerivedData
+          key: xcode-derived-${{ runner.os }}-${{ hashFiles('project.yml', 'Sources/**/*.swift') }}
+          restore-keys: |
+            xcode-derived-${{ runner.os }}-
+
       - name: Install XcodeGen
-        run: brew install xcodegen
+        run: |
+          if ! command -v xcodegen >/dev/null 2>&1; then
+            brew install xcodegen
+          fi
 
       - name: Generate Xcode project
         run: xcodegen generate
 
       - name: Resolve Swift packages
-        run: xcodebuild -resolvePackageDependencies -project Melody.xcodeproj -scheme Melody
+        run: |
+          xcodebuild -resolvePackageDependencies \
+            -project Melody.xcodeproj \
+            -scheme Melody \
+            -derivedDataPath build/DerivedData
 
       - name: Archive app
         run: |
@@ -31,7 +50,10 @@ jobs:
             -scheme Melody \
             -sdk iphoneos \
             -configuration Release \
+            -derivedDataPath build/DerivedData \
             -archivePath build/Melody.xcarchive \
+            -parallelizeTargets \
+            -jobs "$(sysctl -n hw.ncpu)" \
             CODE_SIGNING_ALLOWED=NO \
             archive
 
@@ -39,7 +61,7 @@ jobs:
         run: |
           mkdir -p Payload
           cp -R build/Melody.xcarchive/Products/Applications/Melody.app Payload/
-          zip -r Melody-unsigned.ipa Payload
+          zip -qry Melody-unsigned.ipa Payload
 
       - name: Upload IPA
         uses: actions/upload-artifact@v4
