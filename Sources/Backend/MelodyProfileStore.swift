@@ -28,6 +28,31 @@ struct MelodyProfile: Codable, Identifiable {
     }
 }
 
+
+struct CarbyneProfileMedia: Decodable {
+    let id: UUID
+    var avatarPath: String?
+    var bannerPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case avatarPath = "avatar_path"
+        case bannerPath = "banner_path"
+    }
+}
+
+struct CarbyneProfileMediaWrite: Encodable {
+    let id: UUID
+    var avatarPath: String?
+    var bannerPath: String?
+
+    enum CodingKeys: String, CodingKey {
+        case id
+        case avatarPath = "avatar_path"
+        case bannerPath = "banner_path"
+    }
+}
+
 struct MelodyProfileUpdate: Encodable {
     let username: String?
     let displayName: String
@@ -150,6 +175,14 @@ final class MelodyProfileStore: ObservableObject {
                 profile = inserted.first
             }
 
+            async let carbyneMediaRequest: [CarbyneProfileMedia] = client
+                .from("profiles")
+                .select("id,avatar_path,banner_path")
+                .eq("id", value: userID)
+                .limit(1)
+                .execute()
+                .value
+
             async let followersRequest: [MelodyFollow] = client
                 .from("melody_follows")
                 .select("follower_id,following_id")
@@ -172,20 +205,26 @@ final class MelodyProfileStore: ObservableObject {
                 .execute()
                 .value
 
-            let (followers, following, userPosts) = try await (
+            let (followers, following, userPosts, carbyneMediaRows) = try await (
                 followersRequest,
                 followingRequest,
-                postsRequest
+                postsRequest,
+                carbyneMediaRequest
             )
 
             followersCount = followers.count
             followingCount = following.count
             posts = userPosts
-            guard let loadedProfile = profile else {
+            guard var loadedProfile = profile else {
                 throw NSError(domain: "MelodyProfile", code: 4, userInfo: [
                     NSLocalizedDescriptionKey: "Your profile record could not be loaded."
                 ])
             }
+            // Carbyne owns the canonical avatar and banner paths. Melody reads
+            // those same paths instead of maintaining duplicate profile images.
+            loadedProfile.avatarPath = carbyneMediaRows.first?.avatarPath
+            loadedProfile.bannerPath = carbyneMediaRows.first?.bannerPath
+            profile = loadedProfile
             await refreshMedia(for: loadedProfile)
         } catch {
             errorMessage = error.localizedDescription
@@ -198,15 +237,12 @@ final class MelodyProfileStore: ObservableObject {
     }
 
     func refreshMedia(for profile: MelodyProfile) async {
-        let imagePosts = posts.filter { $0.mediaType == "image" }
-        var paths: [String] = []
-        if let path = profile.avatarPath { paths.append(path) }
-        if let path = profile.bannerPath { paths.append(path) }
-        paths.append(contentsOf: imagePosts.map(\.mediaPath))
+        // Carbyne's avatars bucket is public by design and shared by both apps.
+        avatarURL = profile.avatarPath.flatMap { try? client.storage.from("avatars").getPublicURL(path: $0) }
+        bannerURL = profile.bannerPath.flatMap { try? client.storage.from("avatars").getPublicURL(path: $0) }
 
-        guard !paths.isEmpty else {
-            avatarURL = nil
-            bannerURL = nil
+        let imagePosts = posts.filter { $0.mediaType == "image" }
+        guard !imagePosts.isEmpty else {
             postImageURLs = [:]
             return
         }
@@ -214,7 +250,7 @@ final class MelodyProfileStore: ObservableObject {
         do {
             let results = try await client.storage
                 .from("melody-media")
-                .createSignedURLs(paths: paths, expiresIn: 3600)
+                .createSignedURLs(paths: imagePosts.map(\.mediaPath), expiresIn: 3600)
 
             var urlsByPath: [String: URL] = [:]
             for result in results {
@@ -222,9 +258,6 @@ final class MelodyProfileStore: ObservableObject {
                     urlsByPath[path] = signedURL
                 }
             }
-
-            avatarURL = profile.avatarPath.flatMap { urlsByPath[$0] }
-            bannerURL = profile.bannerPath.flatMap { urlsByPath[$0] }
             postImageURLs = Dictionary(
                 uniqueKeysWithValues: imagePosts.compactMap { post in
                     guard let url = urlsByPath[post.mediaPath] else { return nil }
@@ -237,41 +270,43 @@ final class MelodyProfileStore: ObservableObject {
     }
 
     func uploadProfileImage(data: Data, userID: UUID, kind: MelodyProfileImageKind) async throws -> MelodyProfile {
-        let folder = kind == .avatar ? "avatar" : "banner"
-        let path = "\(userID.uuidString.lowercased())/profile/\(folder)-\(UUID().uuidString).jpg"
-
-        try await client.storage.from("melody-media").upload(
-            path: path,
-            file: data,
-            options: FileOptions(contentType: "image/jpeg", upsert: false)
-        )
-
-        let updated: [MelodyProfile]
-        switch kind {
-        case .avatar:
-            updated = try await client.from("melody_profiles")
-                .update(MelodyAvatarPathUpdate(avatarPath: path))
-                .eq("id", value: userID)
-                .select()
-                .execute()
-                .value
-        case .banner:
-            updated = try await client.from("melody_profiles")
-                .update(MelodyBannerPathUpdate(bannerPath: path))
-                .eq("id", value: userID)
-                .select()
-                .execute()
-                .value
-        }
-
-        guard let saved = updated.first else {
-            throw NSError(domain: "MelodyProfile", code: 2, userInfo: [
-                NSLocalizedDescriptionKey: "The image uploaded, but the profile could not be updated."
+        guard data.count <= 5 * 1024 * 1024 else {
+            throw NSError(domain: "MelodyProfile", code: 413, userInfo: [
+                NSLocalizedDescriptionKey: "Profile images must be 5 MB or smaller."
             ])
         }
-        profile = saved
-        await refreshMedia(for: saved)
-        return saved
+
+        let folder = kind == .avatar ? "avatar" : "banner"
+        let path = "\(userID.uuidString.lowercased())/profile/\(folder)-\(UUID().uuidString).jpg"
+        _ = try await client.storage.from("avatars").upload(
+            path,
+            data,
+            options: FileOptions(cacheControl: "86400", contentType: "image/jpeg", upsert: false)
+        )
+
+        let write: CarbyneProfileMediaWrite
+        switch kind {
+        case .avatar:
+            write = CarbyneProfileMediaWrite(id: userID, avatarPath: path, bannerPath: nil)
+        case .banner:
+            write = CarbyneProfileMediaWrite(id: userID, avatarPath: nil, bannerPath: path)
+        }
+        try await client.from("profiles")
+            .upsert(write, onConflict: "id")
+            .execute()
+
+        guard var updated = profile else {
+            throw NSError(domain: "MelodyProfile", code: 2, userInfo: [
+                NSLocalizedDescriptionKey: "The image was uploaded, but your Melody profile is unavailable."
+            ])
+        }
+        switch kind {
+        case .avatar: updated.avatarPath = path
+        case .banner: updated.bannerPath = path
+        }
+        profile = updated
+        await refreshMedia(for: updated)
+        return updated
     }
 
     func updateProfile(userID: UUID, username: String, displayName: String, bio: String) async throws -> MelodyProfile {
