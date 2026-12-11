@@ -22,7 +22,9 @@ struct MelodyProfile: Codable, Identifiable {
     }
 
     var handle: String {
-        username.map { "@\($0)" } ?? "@" + displayName.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }
+        if let username { return "@\(username)" }
+        let fallback = displayName.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }
+        return "@\(fallback.isEmpty ? "member" : fallback)"
     }
 }
 
