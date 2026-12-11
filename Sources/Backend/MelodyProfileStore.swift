@@ -22,7 +22,7 @@ struct MelodyProfile: Codable, Identifiable {
     }
 
     var handle: String {
-        username.map { "@\($0)" } ?? "@member"
+        username.map { "@\($0)" } ?? "@" + displayName.lowercased().filter { $0.isLetter || $0.isNumber || $0 == "_" }
     }
 }
 
@@ -59,7 +59,7 @@ struct MelodyBannerPathUpdate: Encodable {
     enum CodingKeys: String, CodingKey { case bannerPath = "banner_path" }
 }
 
-enum MelodyProfileImageKind {
+enum MelodyProfileImageKind: Equatable {
     case avatar
     case banner
 }
