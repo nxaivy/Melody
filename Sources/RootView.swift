@@ -335,13 +335,13 @@ private struct ProfileView: View {
             Spacer()
             navigationButton("person", index: 3)
         }
-        .padding(.horizontal, 34)
-        .padding(.top, 12)
-        .padding(.bottom, 7)
-        .background(.bar)
-        .overlay(alignment: .top) {
-            Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5)
-        }
+        .padding(.horizontal, 24)
+        .padding(.vertical, 10)
+        .frame(maxWidth: 360)
+        .modifier(AdaptiveNavigationGlass())
+        .padding(.horizontal, 24)
+        .padding(.bottom, 5)
+        .frame(maxWidth: .infinity)
     }
 
     private func navigationButton(_ icon: String, index: Int) -> some View {
@@ -353,5 +353,16 @@ private struct ProfileView: View {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+
+private struct AdaptiveNavigationGlass: ViewModifier {
+    func body(content: Content) -> some View {
+        if #available(iOS 26.0, *) {
+            content.glassEffect(.regular, in: Capsule())
+        } else {
+            content.background(.ultraThinMaterial, in: Capsule())
+        }
     }
 }
