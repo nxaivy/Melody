@@ -1,4 +1,6 @@
 import SwiftUI
+import PhotosUI
+import UIKit
 
 struct RootView: View {
     @EnvironmentObject private var model: AppModel
@@ -172,15 +174,19 @@ private struct MelodyProfileScreen: View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
                 ZStack(alignment: .bottom) {
-                    Rectangle()
-                        .fill(
-                            LinearGradient(
-                                colors: [Color(red: 0.19, green: 0.22, blue: 0.27), Color(red: 0.10, green: 0.12, blue: 0.15)],
-                                startPoint: .topLeading,
-                                endPoint: .bottomTrailing
-                            )
-                        )
-                        .frame(height: 158)
+                    Group {
+                        if let bannerURL = store.bannerURL {
+                            AsyncImage(url: bannerURL) { image in
+                                image.resizable().scaledToFill()
+                            } placeholder: {
+                                bannerPlaceholder
+                            }
+                        } else {
+                            bannerPlaceholder
+                        }
+                    }
+                    .frame(height: 158)
+                    .clipped()
 
                     Text("MELODY")
                         .font(.system(size: 12, weight: .bold, design: .rounded))
@@ -272,11 +278,27 @@ private struct MelodyProfileScreen: View {
                         LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
                             ForEach(store.posts) { post in
                                 ZStack(alignment: .bottomLeading) {
-                                    Rectangle().fill(.secondary.opacity(0.18)).aspectRatio(1, contentMode: .fit)
-                                    Image(systemName: post.mediaType == "video" ? "play.fill" : "photo")
-                                        .font(.system(size: 21))
-                                        .foregroundStyle(.secondary)
-                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    Group {
+                                        if let imageURL = store.postImageURLs[post.id] {
+                                            AsyncImage(url: imageURL) { image in
+                                                image.resizable().scaledToFill()
+                                            } placeholder: {
+                                                Rectangle().fill(.secondary.opacity(0.18))
+                                            }
+                                        } else {
+                                            Rectangle().fill(.secondary.opacity(0.18))
+                                        }
+                                    }
+                                    .aspectRatio(1, contentMode: .fit)
+                                    .clipped()
+                                    if post.mediaType == "video" {
+                                        Image(systemName: "play.fill")
+                                            .font(.system(size: 13, weight: .semibold))
+                                            .foregroundStyle(.white)
+                                            .padding(7)
+                                            .background(.black.opacity(0.55), in: Circle())
+                                            .padding(7)
+                                    }
                                     if !post.caption.isEmpty {
                                         Text(post.caption)
                                             .font(.system(size: 10, weight: .medium))
@@ -304,14 +326,38 @@ private struct MelodyProfileScreen: View {
     }
 
     private func profileAvatar(_ profile: MelodyProfile) -> some View {
+        Group {
+            if let avatarURL = store.avatarURL {
+                AsyncImage(url: avatarURL) { image in
+                    image.resizable().scaledToFill()
+                } placeholder: {
+                    avatarInitial(profile)
+                }
+            } else {
+                avatarInitial(profile)
+            }
+        }
+        .frame(width: 104, height: 104)
+        .clipShape(Circle())
+        .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 4))
+    }
+
+    private var bannerPlaceholder: some View {
+        Rectangle()
+            .fill(LinearGradient(
+                colors: [Color(red: 0.19, green: 0.22, blue: 0.27), Color(red: 0.10, green: 0.12, blue: 0.15)],
+                startPoint: .topLeading,
+                endPoint: .bottomTrailing
+            ))
+    }
+
+    private func avatarInitial(_ profile: MelodyProfile) -> some View {
         ZStack {
             Circle().fill(Color(uiColor: .secondarySystemBackground))
             Text(String((profile.displayName.isEmpty ? "M" : profile.displayName).prefix(1)).uppercased())
                 .font(.system(size: 38, weight: .medium, design: .rounded))
                 .foregroundStyle(.primary)
         }
-        .frame(width: 104, height: 104)
-        .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 4))
     }
 
     private func statistic(_ value: Int, _ label: String) -> some View {
@@ -335,7 +381,11 @@ private struct MelodyProfileEditor: View {
     @State private var username: String
     @State private var displayName: String
     @State private var bio: String
+    @StateObject private var mediaStore = MelodyProfileStore()
+    @State private var avatarSelection: PhotosPickerItem?
+    @State private var bannerSelection: PhotosPickerItem?
     @State private var isSaving = false
+    @State private var isUploading = false
     @State private var errorMessage: String?
 
     init(profile: MelodyProfile, userID: UUID, onSave: @escaping (MelodyProfile) -> Void) {
@@ -349,6 +399,21 @@ private struct MelodyProfileEditor: View {
 
     var body: some View {
         Form {
+            Section("Photos") {
+                PhotosPicker(selection: $avatarSelection, matching: .images) {
+                    Label("Change profile photo", systemImage: "person.crop.circle")
+                }
+                PhotosPicker(selection: $bannerSelection, matching: .images) {
+                    Label("Change cover photo", systemImage: "photo")
+                }
+                if isUploading {
+                    HStack(spacing: 8) {
+                        ProgressView()
+                        Text("Uploading photo…").foregroundStyle(.secondary)
+                    }
+                }
+            }
+
             Section("Identity") {
                 TextField("Display name", text: $displayName)
                     .textContentType(.name)
@@ -391,11 +456,39 @@ private struct MelodyProfileEditor: View {
                         Spacer()
                     }
                 }
-                .disabled(isSaving || displayName.trimmingCharacters(in: .whitespaces).isEmpty || bio.count > 160 || username.count > 24)
+                .disabled(isSaving || isUploading || displayName.trimmingCharacters(in: .whitespaces).isEmpty || bio.count > 160 || username.count > 24)
             }
         }
         .navigationTitle("Edit profile")
         .navigationBarTitleDisplayMode(.inline)
+        .onChange(of: avatarSelection) { newItem in
+            upload(newItem, kind: .avatar)
+        }
+        .onChange(of: bannerSelection) { newItem in
+            upload(newItem, kind: .banner)
+        }
+    }
+
+    private func upload(_ item: PhotosPickerItem?, kind: MelodyProfileImageKind) {
+        guard let item else { return }
+        isUploading = true
+        errorMessage = nil
+        Task {
+            do {
+                guard let rawData = try await item.loadTransferable(type: Data.self),
+                      let image = UIImage(data: rawData),
+                      let jpeg = image.jpegData(compressionQuality: 0.82) else {
+                    throw NSError(domain: "MelodyProfile", code: 3, userInfo: [
+                        NSLocalizedDescriptionKey: "That image couldn't be processed."
+                    ])
+                }
+                let saved = try await mediaStore.uploadProfileImage(data: jpeg, userID: userID, kind: kind)
+                onSave(saved)
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isUploading = false
+        }
     }
 
     private func save() {
@@ -403,7 +496,7 @@ private struct MelodyProfileEditor: View {
         errorMessage = nil
         Task {
             do {
-                let saved = try await MelodyProfileStore().updateProfile(
+                let saved = try await mediaStore.updateProfile(
                     userID: userID,
                     username: username,
                     displayName: displayName,
