@@ -150,27 +150,33 @@ final class MelodyProfileStore: ObservableObject {
                 profile = inserted.first
             }
 
-            let followers: [MelodyFollow] = try await client
+            async let followersRequest: [MelodyFollow] = client
                 .from("melody_follows")
                 .select("follower_id,following_id")
                 .eq("following_id", value: userID)
                 .execute()
                 .value
 
-            let following: [MelodyFollow] = try await client
+            async let followingRequest: [MelodyFollow] = client
                 .from("melody_follows")
                 .select("follower_id,following_id")
                 .eq("follower_id", value: userID)
                 .execute()
                 .value
 
-            let userPosts: [MelodyPost] = try await client
+            async let postsRequest: [MelodyPost] = client
                 .from("melody_posts")
                 .select()
                 .eq("author_id", value: userID)
                 .order("created_at", ascending: false)
                 .execute()
                 .value
+
+            let (followers, following, userPosts) = try await (
+                followersRequest,
+                followingRequest,
+                postsRequest
+            )
 
             followersCount = followers.count
             followingCount = following.count
@@ -192,26 +198,39 @@ final class MelodyProfileStore: ObservableObject {
     }
 
     func refreshMedia(for profile: MelodyProfile) async {
+        let imagePosts = posts.filter { $0.mediaType == "image" }
+        var paths: [String] = []
+        if let path = profile.avatarPath { paths.append(path) }
+        if let path = profile.bannerPath { paths.append(path) }
+        paths.append(contentsOf: imagePosts.map(\.mediaPath))
+
+        guard !paths.isEmpty else {
+            avatarURL = nil
+            bannerURL = nil
+            postImageURLs = [:]
+            return
+        }
+
         do {
-            if let path = profile.avatarPath {
-                avatarURL = try await client.storage.from("melody-media").createSignedURL(path: path, expiresIn: 3600)
-            } else {
-                avatarURL = nil
-            }
-            if let path = profile.bannerPath {
-                bannerURL = try await client.storage.from("melody-media").createSignedURL(path: path, expiresIn: 3600)
-            } else {
-                bannerURL = nil
+            let results = try await client.storage
+                .from("melody-media")
+                .createSignedURLs(paths: paths, expiresIn: 3600)
+
+            var urlsByPath: [String: URL] = [:]
+            for result in results {
+                if case let .success(path, signedURL) = result {
+                    urlsByPath[path] = signedURL
+                }
             }
 
-            var urls: [UUID: URL] = [:]
-            for post in posts where post.mediaType == "image" {
-                urls[post.id] = try await client.storage.from("melody-media").createSignedURL(
-                    path: post.mediaPath,
-                    expiresIn: 3600
-                )
-            }
-            postImageURLs = urls
+            avatarURL = profile.avatarPath.flatMap { urlsByPath[$0] }
+            bannerURL = profile.bannerPath.flatMap { urlsByPath[$0] }
+            postImageURLs = Dictionary(
+                uniqueKeysWithValues: imagePosts.compactMap { post in
+                    guard let url = urlsByPath[post.mediaPath] else { return nil }
+                    return (post.id, url)
+                }
+            )
         } catch {
             errorMessage = error.localizedDescription
         }
