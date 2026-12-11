@@ -6,7 +6,7 @@ struct RootView: View {
     var body: some View {
         Group {
             if model.session != nil {
-                ProfileView()
+                MelodyProfileScreen()
             } else {
                 AuthenticationView()
             }
@@ -22,30 +22,38 @@ private struct AuthenticationView: View {
     @State private var isCreatingAccount = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 28) {
+        VStack(alignment: .leading, spacing: 26) {
             Spacer()
             VStack(alignment: .leading, spacing: 8) {
-                Text("Melody").font(.system(size: 38, weight: .semibold, design: .rounded))
+                Text("Melody")
+                    .font(.system(size: 38, weight: .semibold, design: .rounded))
                 Text(isCreatingAccount ? "Create your account." : "A place to connect.")
-                    .font(.title3).foregroundStyle(.secondary)
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
             }
-            VStack(spacing: 14) {
+
+            VStack(spacing: 12) {
                 TextField("Email", text: $email)
-                    .textContentType(.emailAddress).keyboardType(.emailAddress)
-                    .textInputAutocapitalization(.never).autocorrectionDisabled()
-                    .padding(16)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                    .textContentType(.emailAddress)
+                    .keyboardType(.emailAddress)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .padding(15)
+                    .background(.secondary.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
+
                 SecureField("Password", text: $password)
                     .textContentType(isCreatingAccount ? .newPassword : .password)
-                    .padding(16)
-                    .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 14))
+                    .padding(15)
+                    .background(.secondary.opacity(0.13), in: RoundedRectangle(cornerRadius: 13))
             }
+
             if let message = model.authMessage {
                 Text(message).font(.footnote).foregroundStyle(.secondary)
             }
             if let error = model.authError {
                 Text(error).font(.footnote).foregroundStyle(.red)
             }
+
             Button {
                 Task {
                     let cleanEmail = email.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -62,307 +70,344 @@ private struct AuthenticationView: View {
                     else { Text(isCreatingAccount ? "Create account" : "Sign in").fontWeight(.semibold) }
                     Spacer()
                 }
-                .padding(16)
-                .background(Color.white, in: RoundedRectangle(cornerRadius: 14))
+                .padding(15)
+                .background(.white, in: RoundedRectangle(cornerRadius: 13))
                 .foregroundStyle(.black)
             }
             .disabled(model.isWorking || email.isEmpty || password.isEmpty)
+
             Button(isCreatingAccount ? "Already have an account? Sign in" : "New here? Create an account") {
                 isCreatingAccount.toggle()
                 model.authError = nil
                 model.authMessage = nil
             }
-            .font(.footnote).foregroundStyle(.secondary)
+            .font(.footnote)
+            .foregroundStyle(.secondary)
+
             Spacer()
         }
-        .padding(24).frame(maxWidth: 480).frame(maxWidth: .infinity)
+        .padding(24)
+        .frame(maxWidth: 480)
+        .frame(maxWidth: .infinity)
         .background(Color(uiColor: .systemBackground))
     }
 }
 
-private struct ProfileView: View {
-    @EnvironmentObject private var model: AppModel
-    @State private var selectedProfileTab = 0
-    @State private var selectedNavigation = 3
-    @State private var showingEditAlert = false
-    @State private var showingOptions = false
+private struct MelodyProfileScreen: View {
+    @EnvironmentObject private var auth: AppModel
+    @StateObject private var store = MelodyProfileStore()
+    @State private var showingEditor = false
+    @State private var showingSignOut = false
 
-    private var handle: String {
-        let name = model.currentEmail.split(separator: "@").first.map(String.init) ?? "member"
-        return "@" + name.replacingOccurrences(of: ".", with: "_")
+    private var userID: UUID? { auth.session?.user.id }
+
+    private var displayHandle: String {
+        store.profile?.handle ?? "@member"
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            topBar
-            if selectedNavigation == 3 {
-                profileContent
-            } else {
-                destinationPlaceholder
+        NavigationStack {
+            Group {
+                if store.isLoading && store.profile == nil {
+                    ProgressView("Loading profile")
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                } else if let error = store.errorMessage, store.profile == nil {
+                    ContentUnavailableView {
+                        Label("Couldn't load your profile", systemImage: "person.crop.circle.badge.exclamationmark")
+                    } description: {
+                        Text(error)
+                    } actions: {
+                        Button("Try again") { loadProfile() }
+                    }
+                } else if let profile = store.profile {
+                    profileContent(profile)
+                }
             }
-        }
-        .background(Color(uiColor: .systemBackground))
-        .safeAreaInset(edge: .bottom, spacing: 0) {
-            bottomBar
-        }
-        .alert("Edit profile", isPresented: $showingEditAlert) {
-            Button("OK", role: .cancel) { }
-        } message: {
-            Text("Profile editing will be connected to your Melody profile settings next.")
-        }
-        .confirmationDialog("Profile options", isPresented: $showingOptions, titleVisibility: .visible) {
-            Button("Share profile") { }
-            Button("Sign out", role: .destructive) {
-                Task { await model.signOut() }
+            .background(Color(uiColor: .systemBackground))
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .principal) {
+                    Text(displayHandle)
+                        .font(.system(size: 17, weight: .semibold))
+                        .lineLimit(1)
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    Menu {
+                        Button("Sign out", role: .destructive) {
+                            Task { await auth.signOut() }
+                        }
+                    } label: {
+                        Image(systemName: "ellipsis")
+                            .font(.system(size: 19, weight: .semibold))
+                            .frame(width: 34, height: 34)
+                            .contentShape(Rectangle())
+                    }
+                }
             }
-            Button("Cancel", role: .cancel) { }
+            .navigationDestination(isPresented: $showingEditor) {
+                if let profile = store.profile, let userID {
+                    MelodyProfileEditor(profile: profile, userID: userID) { updated in
+                        store.profileDidUpdate(updated)
+                    }
+                }
+            }
+            .task { loadProfile() }
         }
     }
 
-    private var topBar: some View {
-        HStack {
-            Button { } label: {
-                Image(systemName: "chevron.left")
-                    .font(.system(size: 20, weight: .medium))
-                    .frame(width: 40, height: 44)
-            }
-            .foregroundStyle(.primary)
-            Spacer()
-            Text(selectedNavigation == 3 ? handle : navigationTitle)
-                .font(.system(size: 17, weight: .semibold))
-                .lineLimit(1)
-            Spacer()
-            Button { selectedNavigation = 1 } label: {
-                Image(systemName: "magnifyingglass")
-                    .font(.system(size: 21, weight: .regular))
-                    .frame(width: 40, height: 44)
-            }
-            .foregroundStyle(.primary)
-            Button { showingOptions = true } label: {
-                Image(systemName: "ellipsis")
-                    .font(.system(size: 21, weight: .medium))
-                    .frame(width: 34, height: 44)
-            }
-            .foregroundStyle(.primary)
-        }
-        .padding(.horizontal, 12)
-        .frame(height: 48)
+    private func loadProfile() {
+        guard let userID else { return }
+        Task { await store.load(userID: userID, email: auth.currentEmail) }
     }
 
-    private var navigationTitle: String {
-        ["Home", "Search", "Messages", handle][selectedNavigation]
-    }
-
-    private var profileContent: some View {
+    @ViewBuilder
+    private func profileContent(_ profile: MelodyProfile) -> some View {
         ScrollView(showsIndicators: false) {
             VStack(spacing: 0) {
-                coverAndAvatar
-                VStack(alignment: .leading, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 5) {
-                        HStack(spacing: 6) {
-                            Text("Your name")
-                                .font(.system(size: 23, weight: .bold))
-                            if false {
-                                Image(systemName: "checkmark.seal.fill").foregroundStyle(.blue)
-                            }
-                        }
-                        Text(handle)
-                            .font(.system(size: 15))
-                            .foregroundStyle(.secondary)
-                    }
+                ZStack(alignment: .bottom) {
+                    Rectangle()
+                        .fill(
+                            LinearGradient(
+                                colors: [Color(red: 0.19, green: 0.22, blue: 0.27), Color(red: 0.10, green: 0.12, blue: 0.15)],
+                                startPoint: .topLeading,
+                                endPoint: .bottomTrailing
+                            )
+                        )
+                        .frame(height: 158)
 
-                    statsRow.padding(.top, 20)
+                    Text("MELODY")
+                        .font(.system(size: 12, weight: .bold, design: .rounded))
+                        .tracking(4)
+                        .foregroundStyle(.white.opacity(0.22))
+                        .padding(.bottom, 20)
+
+                    profileAvatar(profile)
+                        .offset(y: 48)
+                }
+                .padding(.bottom, 49)
+
+                VStack(alignment: .leading, spacing: 0) {
+                    Text(profile.displayName.isEmpty ? "Your name" : profile.displayName)
+                        .font(.system(size: 23, weight: .bold))
+
+                    Text(profile.handle)
+                        .font(.system(size: 15))
+                        .foregroundStyle(.secondary)
+                        .padding(.top, 3)
+
+                    HStack(spacing: 0) {
+                        statistic(store.followingCount, "Following")
+                        statistic(store.followersCount, "Followers")
+                        statistic(store.posts.count, "Posts")
+                    }
+                    .padding(.top, 20)
 
                     HStack(spacing: 10) {
-                        Button { showingEditAlert = true } label: {
+                        Button {
+                            showingEditor = true
+                        } label: {
                             Text("Edit profile")
                                 .font(.system(size: 15, weight: .semibold))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 42)
-                                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 9))
+                                .background(.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
                         }
-                        .foregroundStyle(.primary)
-                        ShareLink(item: "Find me on Melody: \(handle)") {
+                        .buttonStyle(.plain)
+
+                        ShareLink(item: "Find me on Melody: \(profile.handle)") {
                             Text("Share profile")
                                 .font(.system(size: 15, weight: .semibold))
                                 .frame(maxWidth: .infinity)
                                 .frame(height: 42)
-                                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 9))
+                                .background(.secondary.opacity(0.16), in: RoundedRectangle(cornerRadius: 10))
                         }
-                        .foregroundStyle(.primary)
-                        Button { showingOptions = true } label: {
-                            Image(systemName: "person.badge.plus")
-                                .font(.system(size: 17, weight: .medium))
-                                .frame(width: 44, height: 42)
-                                .background(Color(uiColor: .secondarySystemBackground), in: RoundedRectangle(cornerRadius: 9))
-                        }
-                        .foregroundStyle(.primary)
+                        .buttonStyle(.plain)
                     }
                     .padding(.top, 16)
 
-                    Text("Add a bio to tell people a little about yourself.")
+                    Text(profile.bio.isEmpty ? "Add a bio to tell people a little about yourself." : profile.bio)
                         .font(.system(size: 14))
+                        .foregroundStyle(profile.bio.isEmpty ? .secondary : .primary)
                         .lineSpacing(3)
                         .padding(.top, 17)
 
-                    profileTabs.padding(.top, 20)
+                    Divider().padding(.top, 22)
+
+                    HStack {
+                        Image(systemName: "square.grid.3x3")
+                            .font(.system(size: 19, weight: .medium))
+                        Spacer()
+                        Text("Posts")
+                            .font(.system(size: 13, weight: .semibold))
+                            .foregroundStyle(.secondary)
+                        Spacer()
+                        Image(systemName: "bookmark")
+                            .font(.system(size: 19))
+                            .foregroundStyle(.secondary)
+                    }
+                    .padding(.vertical, 13)
+
+                    if store.posts.isEmpty {
+                        VStack(spacing: 9) {
+                            Image(systemName: "camera")
+                                .font(.system(size: 28, weight: .light))
+                                .foregroundStyle(.secondary)
+                            Text("Nothing here yet")
+                                .font(.system(size: 17, weight: .semibold))
+                            Text("Your posts will appear here when you share something.")
+                                .font(.system(size: 13))
+                                .foregroundStyle(.secondary)
+                                .multilineTextAlignment(.center)
+                        }
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 50)
+                    } else {
+                        LazyVGrid(columns: Array(repeating: GridItem(.flexible(), spacing: 2), count: 3), spacing: 2) {
+                            ForEach(store.posts) { post in
+                                ZStack(alignment: .bottomLeading) {
+                                    Rectangle().fill(.secondary.opacity(0.18)).aspectRatio(1, contentMode: .fit)
+                                    Image(systemName: post.mediaType == "video" ? "play.fill" : "photo")
+                                        .font(.system(size: 21))
+                                        .foregroundStyle(.secondary)
+                                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                                    if !post.caption.isEmpty {
+                                        Text(post.caption)
+                                            .font(.system(size: 10, weight: .medium))
+                                            .lineLimit(2)
+                                            .padding(5)
+                                            .frame(maxWidth: .infinity, alignment: .leading)
+                                            .background(.black.opacity(0.55))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    if let error = store.errorMessage {
+                        Text(error)
+                            .font(.footnote)
+                            .foregroundStyle(.red)
+                            .padding(.top, 12)
+                    }
                 }
                 .padding(.horizontal, 20)
-
-                if selectedProfileTab == 0 {
-                    emptyPosts
-                } else {
-                    emptyTab
-                }
             }
         }
+        .refreshable { loadProfile() }
     }
 
-    private var coverAndAvatar: some View {
-        ZStack(alignment: .bottom) {
-            ZStack {
-                LinearGradient(
-                    colors: [Color(red: 0.20, green: 0.24, blue: 0.29), Color(red: 0.10, green: 0.12, blue: 0.16)],
-                    startPoint: .topLeading,
-                    endPoint: .bottomTrailing
-                )
-                Image(systemName: "mountain.2.fill")
-                    .font(.system(size: 58, weight: .ultraLight))
-                    .foregroundStyle(.white.opacity(0.18))
-                    .offset(y: 12)
-            }
-            .frame(height: 166)
-            .clipped()
-
-            ZStack {
-                Circle().fill(Color(uiColor: .tertiarySystemBackground))
-                Image(systemName: "person.fill")
-                    .font(.system(size: 43, weight: .regular))
-                    .foregroundStyle(.secondary)
-            }
-            .frame(width: 104, height: 104)
-            .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 4))
-            .offset(y: 52)
+    private func profileAvatar(_ profile: MelodyProfile) -> some View {
+        ZStack {
+            Circle().fill(Color(uiColor: .secondarySystemBackground))
+            Text(String((profile.displayName.isEmpty ? "M" : profile.displayName).prefix(1)).uppercased())
+                .font(.system(size: 38, weight: .medium, design: .rounded))
+                .foregroundStyle(.primary)
         }
-        .padding(.bottom, 52)
+        .frame(width: 104, height: 104)
+        .overlay(Circle().stroke(Color(uiColor: .systemBackground), lineWidth: 4))
     }
 
-    private var statsRow: some View {
-        HStack(spacing: 0) {
-            stat(value: "0", label: "Following")
-            stat(value: "0", label: "Followers")
-            stat(value: "0", label: "Likes")
-        }
-    }
-
-    private func stat(value: String, label: String) -> some View {
+    private func statistic(_ value: Int, _ label: String) -> some View {
         VStack(alignment: .leading, spacing: 2) {
-            Text(value).font(.system(size: 19, weight: .bold))
-            Text(label).font(.system(size: 14)).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, alignment: .leading)
-    }
-
-    private var profileTabs: some View {
-        HStack(spacing: 0) {
-            profileTab(icon: "square.grid.3x3", index: 0)
-            profileTab(icon: "heart", index: 1)
-            profileTab(icon: "bookmark", index: 2)
-        }
-        .overlay(alignment: .bottom) {
-            Rectangle().fill(Color(uiColor: .separator)).frame(height: 0.5).offset(y: 8)
-        }
-    }
-
-    private func profileTab(icon: String, index: Int) -> some View {
-        Button { selectedProfileTab = index } label: {
-            VStack(spacing: 10) {
-                Image(systemName: icon)
-                    .font(.system(size: 22, weight: selectedProfileTab == index ? .semibold : .regular))
-                    .foregroundStyle(selectedProfileTab == index ? Color.primary : Color.secondary)
-                Rectangle()
-                    .fill(selectedProfileTab == index ? Color.primary : Color.clear)
-                    .frame(height: 2)
-            }
-            .frame(maxWidth: .infinity)
-            .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
-    }
-
-    private var emptyPosts: some View {
-        VStack(spacing: 10) {
-            Image(systemName: "square.grid.3x3")
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.secondary)
-            Text("No posts yet")
-                .font(.system(size: 17, weight: .semibold))
-            Text("Your posts will show up here.")
+            Text(value.formatted())
+                .font(.system(size: 19, weight: .bold))
+            Text(label)
                 .font(.system(size: 14))
                 .foregroundStyle(.secondary)
         }
-        .frame(maxWidth: .infinity)
-        .padding(.vertical, 58)
-    }
-
-    private var emptyTab: some View {
-        Text(selectedProfileTab == 1 ? "Posts you like will appear here." : "Posts you save will appear here.")
-            .font(.system(size: 14))
-            .foregroundStyle(.secondary)
-            .frame(maxWidth: .infinity)
-            .padding(.vertical, 58)
-    }
-
-    private var destinationPlaceholder: some View {
-        VStack(spacing: 10) {
-            Image(systemName: ["house", "magnifyingglass", "bubble.left.and.bubble.right", "person"][selectedNavigation])
-                .font(.system(size: 30, weight: .light))
-                .foregroundStyle(.secondary)
-            Text(navigationTitle).font(.system(size: 19, weight: .semibold))
-            Text("This section is coming next.")
-                .font(.system(size: 14)).foregroundStyle(.secondary)
-        }
-        .frame(maxWidth: .infinity, maxHeight: .infinity)
-    }
-
-    private var bottomBar: some View {
-        HStack {
-            navigationButton("house", index: 0)
-            Spacer()
-            navigationButton("magnifyingglass", index: 1)
-            Spacer()
-            navigationButton("bubble.left.and.bubble.right", index: 2)
-            Spacer()
-            navigationButton("person", index: 3)
-        }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 10)
-        .frame(maxWidth: 360)
-        .modifier(AdaptiveNavigationGlass())
-        .padding(.horizontal, 24)
-        .padding(.bottom, 5)
-        .frame(maxWidth: .infinity)
-    }
-
-    private func navigationButton(_ icon: String, index: Int) -> some View {
-        Button { selectedNavigation = index } label: {
-            Image(systemName: selectedNavigation == index && index == 3 ? "person.fill" : icon)
-                .font(.system(size: 23, weight: .regular))
-                .foregroundStyle(selectedNavigation == index ? Color.primary : Color.secondary)
-                .frame(width: 42, height: 34)
-                .contentShape(Rectangle())
-        }
-        .buttonStyle(.plain)
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 }
 
+private struct MelodyProfileEditor: View {
+    @Environment(\.dismiss) private var dismiss
+    let profile: MelodyProfile
+    let userID: UUID
+    let onSave: (MelodyProfile) -> Void
 
-private struct AdaptiveNavigationGlass: ViewModifier {
-    func body(content: Content) -> some View {
-        if #available(iOS 26.0, *) {
-            content.glassEffect(.regular, in: Capsule())
-        } else {
-            content.background(.ultraThinMaterial, in: Capsule())
+    @State private var username: String
+    @State private var displayName: String
+    @State private var bio: String
+    @State private var isSaving = false
+    @State private var errorMessage: String?
+
+    init(profile: MelodyProfile, userID: UUID, onSave: @escaping (MelodyProfile) -> Void) {
+        self.profile = profile
+        self.userID = userID
+        self.onSave = onSave
+        _username = State(initialValue: profile.username ?? "")
+        _displayName = State(initialValue: profile.displayName)
+        _bio = State(initialValue: profile.bio)
+    }
+
+    var body: some View {
+        Form {
+            Section("Identity") {
+                TextField("Display name", text: $displayName)
+                    .textContentType(.name)
+                    .textInputAutocapitalization(.words)
+                HStack(spacing: 4) {
+                    Text("@").foregroundStyle(.secondary)
+                    TextField("username", text: $username)
+                        .textInputAutocapitalization(.never)
+                        .autocorrectionDisabled()
+                }
+            }
+
+            Section {
+                TextField("Write a short bio", text: $bio, axis: .vertical)
+                    .lineLimit(3...5)
+                HStack {
+                    Spacer()
+                    Text("\(bio.count)/160")
+                        .font(.caption)
+                        .foregroundStyle(bio.count > 160 ? .red : .secondary)
+                }
+            } header: {
+                Text("About")
+            }
+
+            if let errorMessage {
+                Section {
+                    Text(errorMessage).foregroundStyle(.red)
+                }
+            }
+
+            Section {
+                Button {
+                    save()
+                } label: {
+                    HStack {
+                        Spacer()
+                        if isSaving { ProgressView() }
+                        else { Text("Save changes").fontWeight(.semibold) }
+                        Spacer()
+                    }
+                }
+                .disabled(isSaving || displayName.trimmingCharacters(in: .whitespaces).isEmpty || bio.count > 160 || username.count > 24)
+            }
+        }
+        .navigationTitle("Edit profile")
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private func save() {
+        isSaving = true
+        errorMessage = nil
+        Task {
+            do {
+                let saved = try await MelodyProfileStore().updateProfile(
+                    userID: userID,
+                    username: username,
+                    displayName: displayName,
+                    bio: bio
+                )
+                onSave(saved)
+                dismiss()
+            } catch {
+                errorMessage = error.localizedDescription
+            }
+            isSaving = false
         }
     }
 }
