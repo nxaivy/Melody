@@ -455,6 +455,7 @@ private struct MelodyProfileEditor: View {
         }
         .navigationTitle("Edit profile")
         .navigationBarTitleDisplayMode(.inline)
+        .onAppear { mediaStore.configure(profile: profile) }
         .onChange(of: avatarSelection) { newItem in
             prepareCrop(newItem, kind: .avatar)
         }
