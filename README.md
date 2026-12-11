@@ -27,3 +27,10 @@ Never put a Supabase secret or service-role key in the iOS app.
 
 ## Build
 The GitHub Actions workflow caches Xcode DerivedData and Swift package build products between runs, uses Intel macOS with Xcode 26.6, and packages the archived app as an unsigned IPA. Signing is required before normal installation.
+
+
+## Shared Carbyne profile images
+
+Melody now uses the existing Carbyne `public.profiles` row as the canonical source for `avatar_path` and `banner_path`. Both apps read those paths from the public `avatars` Storage bucket, and Melody's crop editor uploads new profile images back to that same bucket under the signed-in user's UUID. Changing a profile photo or banner in either app is therefore reflected in the other app on its next profile refresh.
+
+Melody keeps its own `melody_profiles` identity fields and its private `melody-media` bucket for posts. The existing Melody avatar/banner columns remain for compatibility but are no longer used as a second image store. No Carbyne tables, policies, or existing content are replaced.
