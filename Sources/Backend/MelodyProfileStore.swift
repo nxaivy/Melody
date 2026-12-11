@@ -96,7 +96,6 @@ final class MelodyProfileStore: ObservableObject {
     @Published private(set) var errorMessage: String?
 
     private let client = SupabaseConfig.client
-    private var loadedUserID: UUID?
 
     func load(userID: UUID, email: String) async {
         guard !isLoading else { return }
@@ -156,7 +155,6 @@ final class MelodyProfileStore: ObservableObject {
             followersCount = followers.count
             followingCount = following.count
             posts = userPosts
-            loadedUserID = userID
         } catch {
             errorMessage = error.localizedDescription
         }
