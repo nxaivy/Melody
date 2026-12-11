@@ -2,7 +2,7 @@ name: iOS Build
 
 on:
   push:
-    branches: [main]
+    branches: [main, work/profile-rebuild]
   workflow_dispatch:
 
 concurrency:
