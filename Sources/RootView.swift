@@ -456,7 +456,7 @@ private struct MelodyProfileEditor: View {
                         Spacer()
                     }
                 }
-                .disabled(isSaving || isUploading || displayName.trimmingCharacters(in: .whitespaces).isEmpty || bio.count > 160 || username.count > 24)
+                .disabled(isSaving || isUploading || displayName.trimmingCharacters(in: .whitespaces).isEmpty || bio.count > 160 || username.count > 24 || (!username.isEmpty && username.count < 3))
             }
         }
         .navigationTitle("Edit profile")
