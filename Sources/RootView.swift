@@ -138,7 +138,7 @@ private struct MelodyProfileScreen: View {
                         .font(.system(size: 17, weight: .semibold))
                         .lineLimit(1)
                 }
-                ToolbarItem(placement: .topBarTrailing) {
+                ToolbarItem(placement: .navigationBarTrailing) {
                     Menu {
                         Button("Sign out", role: .destructive) {
                             Task { await auth.signOut() }
