@@ -231,6 +231,10 @@ final class MelodyProfileStore: ObservableObject {
         }
     }
 
+    func configure(profile: MelodyProfile) {
+        self.profile = profile
+    }
+
     func profileDidUpdate(_ updated: MelodyProfile) {
         profile = updated
         Task { await refreshMedia(for: updated) }
@@ -325,11 +329,14 @@ final class MelodyProfileStore: ObservableObject {
             .execute()
             .value
 
-        guard let saved = updated.first else {
+        guard var saved = updated.first else {
             throw NSError(domain: "MelodyProfile", code: 1, userInfo: [
                 NSLocalizedDescriptionKey: "Your profile could not be updated."
             ])
         }
+        // The identity form updates Melody-only fields; keep the shared Carbyne media paths.
+        saved.avatarPath = profile?.avatarPath
+        saved.bannerPath = profile?.bannerPath
         profile = saved
         return saved
     }
