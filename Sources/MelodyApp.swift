@@ -6,18 +6,11 @@ struct MelodyApp: App {
 
     var body: some Scene {
         WindowGroup {
-            Group {
-                if model.session != nil {
-                    MainTabView()
-                } else {
-                    AuthView()
+            RootView()
+                .environmentObject(model)
+                .task {
+                    await model.restoreSession()
                 }
-            }
-            .environmentObject(model)
-            .preferredColorScheme(.dark)
-            .task {
-                await model.restoreSession()
-            }
         }
     }
 }
