@@ -173,7 +173,12 @@ final class MelodyProfileStore: ObservableObject {
             followersCount = followers.count
             followingCount = following.count
             posts = userPosts
-            await refreshMedia(for: profile)
+            guard let loadedProfile = profile else {
+                throw NSError(domain: "MelodyProfile", code: 4, userInfo: [
+                    NSLocalizedDescriptionKey: "Your profile record could not be loaded."
+                ])
+            }
+            await refreshMedia(for: loadedProfile)
         } catch {
             errorMessage = error.localizedDescription
         }
