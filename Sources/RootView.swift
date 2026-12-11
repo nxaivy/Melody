@@ -694,13 +694,15 @@ private struct ProfileImageCropSheet: View {
             context.cgContext.interpolationQuality = .high
             normalized.draw(in: rect)
         }
-        guard let jpeg = rendered.jpegData(compressionQuality: 0.88),
-              jpeg.count <= 5 * 1024 * 1024 else {
-            throw NSError(domain: "MelodyImage", code: 413, userInfo: [
-                NSLocalizedDescriptionKey: "The cropped image is too large. Try a smaller crop."
-            ])
+        for quality in [0.90, 0.84, 0.78, 0.72, 0.66, 0.60] {
+            if let jpeg = rendered.jpegData(compressionQuality: quality),
+               jpeg.count <= 5 * 1024 * 1024 {
+                return jpeg
+            }
         }
-        return jpeg
+        throw NSError(domain: "MelodyImage", code: 413, userInfo: [
+            NSLocalizedDescriptionKey: "This image is too detailed to fit Carbyne's 5 MB profile-photo limit. Choose another image."
+        ])
     }
 }
 
