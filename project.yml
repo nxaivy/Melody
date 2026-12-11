@@ -23,5 +23,6 @@ targets:
         SWIFT_VERSION: "5.9"
         TARGETED_DEVICE_FAMILY: "1"
         INFOPLIST_KEY_UIUserInterfaceStyle: Dark
+        INFOPLIST_KEY_NSPhotoLibraryUsageDescription: Melody uses your photo library to customize your profile photo and banner.
         GENERATE_INFOPLIST_FILE: YES
         CODE_SIGN_STYLE: Automatic
