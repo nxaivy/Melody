@@ -25,8 +25,8 @@ final class AppModel: ObservableObject {
 
     func signIn(email: String, password: String) async {
         await authenticate {
-            let response = try await client.auth.signIn(email: email, password: password)
-            session = response.session
+            let signedInSession = try await client.auth.signIn(email: email, password: password)
+            session = signedInSession
         }
     }
 
